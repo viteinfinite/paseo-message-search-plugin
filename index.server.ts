@@ -1,8 +1,10 @@
-import type { PaseoApi } from "@getpaseo/client";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Indexer } from "./server/indexer";
 import { MessageStore } from "./server/store";
 import { projectsRpc, rebuildRpc, searchRpc, statusRpc } from "./shared/contracts";
+
+/** The Paseo SDK handed to handlers and hooks. */
+type PaseoApi = PluginHandlerContext["paseo"];
 
 const DEFAULT_LIMIT = 50;
 

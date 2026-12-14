@@ -1,6 +1,9 @@
-import type { PaseoApi } from "@getpaseo/client";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { IndexStatus } from "../shared/contracts";
 import type { MessageRow, MessageStore } from "./store";
+
+/** The Paseo SDK handed to handlers and hooks. */
+type PaseoApi = PluginHandlerContext["paseo"];
 
 const PAGE_LIMIT = 200;
 const RESCAN_INTERVAL_MS = 10 * 60 * 1000;
