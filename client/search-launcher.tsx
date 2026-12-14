@@ -10,7 +10,7 @@ import { INITIAL_SEARCH_STATE, SearchPanel } from "./search-panel";
  * the "open" action, so the shortcut and the Command Center row open the dialog. When the
  * sidebar is not mounted, the action's `run` opens the full screen instead.
  */
-export function SearchLauncher({ theme, layout, host, openScreen }: PluginSidebarItemProps) {
+export function SearchLauncher({ theme, layout, host }: PluginSidebarItemProps) {
   const [open, setOpen] = useState(false);
   // Kept here, not in the panel, so filters and the last query survive closing the dialog.
   const [state, setState] = useState(INITIAL_SEARCH_STATE);
@@ -41,11 +41,6 @@ export function SearchLauncher({ theme, layout, host, openScreen }: PluginSideba
             state={state}
             onStateChange={setState}
             onOpen={onOpen}
-            onSwitchHost={() => {
-              // The full screen carries Paseo's host picker; the query and filters stay here.
-              setOpen(false);
-              openScreen({ screenId: "search" });
-            }}
           />
         </Modal.Content>
       </Modal>

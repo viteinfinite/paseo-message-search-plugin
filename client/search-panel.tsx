@@ -191,12 +191,6 @@ export interface SearchPanelProps extends Pick<PluginHostProps, "theme" | "layou
   state: SearchState;
   onStateChange(next: SearchState): void;
   onOpen(result: SearchResult): void;
-  /**
-   * Each host keeps its own index, and the dialog can only reach the host Paseo routed it to.
-   * When set and more than one host is configured, a host pill calls this to move to a surface
-   * with Paseo's host picker.
-   */
-  onSwitchHost?(): void;
 }
 
 /**
@@ -210,7 +204,6 @@ export function SearchPanel({
   state,
   onStateChange,
   onOpen,
-  onSwitchHost,
 }: SearchPanelProps) {
   const multiHost = useHosts().length > 1;
   const search = useRpc(searchRpc);
@@ -582,7 +575,7 @@ export function SearchPanel({
           autoFocus
           value={state.query}
           onChangeText={(q) => set({ query: q })}
-          placeholder={multiHost ? `Search messages on ${host.label}` : "Search messages"}
+          placeholder="Search messages"
           placeholderTextColor={theme.colors.foregroundMuted}
           style={s.input}
           autoCorrect={false}
@@ -597,7 +590,12 @@ export function SearchPanel({
             if (key === "Backspace" && sublist && state.query === "") setSublist(null);
           }}
         />
-        {statusLabel ? <Text style={s.status}>{statusLabel}</Text> : null}
+        {/* Each host keeps its own index; name the one this dialog searches. */}
+        {statusLabel || multiHost ? (
+          <Text style={s.status} numberOfLines={1}>
+            {[statusLabel, multiHost ? host.label : null].filter(Boolean).join(" · ")}
+          </Text>
+        ) : null}
       </View>
 
       <View style={s.tabBar}>
@@ -662,19 +660,6 @@ export function SearchPanel({
                 selected={state.includeArchived}
                 onPress={() => set({ includeArchived: !state.includeArchived })}
               />
-              {multiHost && onSwitchHost ? (
-                <>
-                  <View style={s.pillDivider} />
-                  <Pill
-                    styles={s}
-                    label={host.label}
-                    accessibilityLabel={`Searching ${host.label}. Choose another host`}
-                    selected={false}
-                    onPress={onSwitchHost}
-                    trailing={<Icon name="Server" size={12} color={theme.colors.foregroundMuted} />}
-                  />
-                </>
-              ) : null}
             </View>
           </ScrollView>
         )}
