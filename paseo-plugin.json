@@ -1,0 +1,9 @@
+{
+  "id": "paseo-message-search",
+  "name": "Message search",
+  "description": "Full-text search across every chat message, archived agents included.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.1"
+  }
+}
