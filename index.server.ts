@@ -1,7 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Indexer } from "./server/indexer";
 import { MessageStore } from "./server/store";
-import { projectsRpc, rebuildRpc, searchRpc, statusRpc } from "./shared/contracts";
+import { hostRpc, projectsRpc, rebuildRpc, searchRpc, statusRpc } from "./shared/contracts";
 
 /** The Paseo SDK handed to handlers and hooks. */
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -30,6 +30,10 @@ export default function contribute(server: PluginServerContext) {
     const results = query.trim() ? store.search(query, limit ?? DEFAULT_LIMIT, filters, id) : [];
     return { results, status: indexer.status() };
   });
+
+  server.handle(hostRpc, async (_input, { paseo }) => ({
+    serverId: await resolveServerId(paseo),
+  }));
 
   server.handle(projectsRpc, async (_input, { paseo }) => {
     indexer.attach(paseo);

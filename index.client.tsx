@@ -1,10 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { rebuildRpc } from "./shared/contracts";
+import { registerPeer } from "./client/peers";
 import { SearchLauncher } from "./client/search-launcher";
 import { SearchScreen } from "./client/search-screen";
 
 export default function contribute(client: PluginClientContext) {
   const removers = [
+    registerPeer(client),
     client.addScreen({ id: "search", title: "Search messages", Component: SearchScreen }),
     client.addSidebarHeaderItem({
       id: "search",

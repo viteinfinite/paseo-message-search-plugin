@@ -52,6 +52,13 @@ export const searchRpc = defineRpc({
   output: z.object({ results: z.array(SearchResultSchema), status: IndexStatusSchema }),
 });
 
+/** Names the host a copy of the plugin runs on. */
+export const hostRpc = defineRpc({
+  name: "messages.host",
+  input: z.object({}),
+  output: z.object({ serverId: z.string().nullable() }),
+});
+
 export const statusRpc = defineRpc({
   name: "messages.status",
   input: z.object({}),

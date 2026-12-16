@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { FlatList, Icon, ProjectIcon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import {
@@ -23,6 +23,7 @@ import {
   SECTION_GAP,
   SPACING,
 } from "./paseo-tokens";
+import { resolvePeers } from "./peers";
 
 const DEBOUNCE_MS = 120;
 
@@ -47,6 +48,8 @@ const ROLES: { id: Role; label: string }[] = [
 ];
 
 export interface SearchState {
+  /** Host whose index is searched; null follows the host Paseo opened the search on. */
+  hostId: string | null;
   query: string;
   sort: Sort;
   projects: string[];
@@ -56,6 +59,7 @@ export interface SearchState {
 }
 
 export const INITIAL_SEARCH_STATE: SearchState = {
+  hostId: null,
   query: "",
   sort: "relevance",
   projects: [],
@@ -185,7 +189,8 @@ function Pill({
 type ListEntry =
   | { kind: "section"; key: string; label: string; first: boolean }
   | { kind: "result"; key: string; result: SearchResult; index: number }
-  | { kind: "project"; key: string; name: string; messages: number; index: number };
+  | { kind: "project"; key: string; name: string; messages: number; index: number }
+  | { kind: "host"; key: string; id: string; label: string; index: number };
 
 export interface SearchPanelProps extends Pick<PluginHostProps, "theme" | "layout" | "host"> {
   state: SearchState;
@@ -205,13 +210,24 @@ export function SearchPanel({
   onStateChange,
   onOpen,
 }: SearchPanelProps) {
-  const multiHost = useHosts().length > 1;
-  const search = useRpc(searchRpc);
-  const fetchStatus = useRpc(statusRpc);
-  const fetchProjects = useRpc(projectsRpc);
+  const hosts = useHosts();
+  const ownSearch = useRpc(searchRpc);
+  const ownStatus = useRpc(statusRpc);
+  const ownProjects = useRpc(projectsRpc);
+  const peers = useQuery({
+    queryKey: ["message-search-peers", hosts.map((h) => `${h.serverId}:${h.status}`).join()],
+    queryFn: resolvePeers,
+    enabled: hosts.length > 1,
+  });
+  const peer = state.hostId ? peers.data?.get(state.hostId) : undefined;
+  // A picked host that went away falls back to the host this search was opened on.
+  const hostId = peer && state.hostId ? state.hostId : host.id;
+  const hostLabel = hosts.find((h) => h.serverId === hostId)?.label ?? host.label;
+  const hostReady = !state.hostId || state.hostId === host.id || !peers.isLoading;
+  const hostOptions = hosts.filter((h) => h.serverId === host.id || peers.data?.has(h.serverId));
   const [selected, setSelected] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
-  const [sublist, setSublist] = useState<"projects" | null>(null);
+  const [sublist, setSublist] = useState<"projects" | "hosts" | null>(null);
   const set = (patch: Partial<SearchState>) => onStateChange({ ...state, ...patch });
   const query = useDebounced(state.query.trim(), DEBOUNCE_MS);
   const compact = layout.compact;
@@ -224,19 +240,26 @@ export function SearchPanel({
     includeArchived: state.includeArchived,
   };
   const results = useQuery({
-    queryKey: ["message-search", query, { ...filters, since: state.range }],
-    queryFn: () => search({ query, ...filters }),
-    enabled: query.length > 0,
-    placeholderData: keepPreviousData,
+    queryKey: ["message-search", hostId, query, { ...filters, since: state.range }],
+    queryFn: () => {
+      const input = { query, ...filters };
+      return peer ? peer(searchRpc, input) : ownSearch(input);
+    },
+    enabled: hostReady && query.length > 0,
+    // Keep rows while typing, but never show one host's rows under another's name.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === hostId ? previous : undefined,
   });
   const status = useQuery({
-    queryKey: ["message-search-status"],
-    queryFn: () => fetchStatus({}),
+    queryKey: ["message-search-status", hostId],
+    queryFn: () => (peer ? peer(statusRpc, {}) : ownStatus({})),
+    enabled: hostReady,
     refetchInterval: (q) => (q.state.data?.state === "indexing" ? 1500 : 15000),
   });
   const projects = useQuery({
-    queryKey: ["message-search-projects"],
-    queryFn: () => fetchProjects({}),
+    queryKey: ["message-search-projects", hostId],
+    queryFn: () => (peer ? peer(projectsRpc, {}) : ownProjects({})),
+    enabled: hostReady,
     staleTime: 30_000,
   });
 
@@ -262,6 +285,15 @@ export function SearchPanel({
         })),
       ];
     }
+    if (sublist === "hosts") {
+      return hostOptions.map((h, index) => ({
+        kind: "host" as const,
+        key: `h:${h.serverId}`,
+        id: h.serverId,
+        label: h.label,
+        index,
+      }));
+    }
     const items = query ? (results.data?.results ?? []) : [];
     const out: ListEntry[] = [];
     let label: string | null = null;
@@ -279,7 +311,7 @@ export function SearchPanel({
       });
     });
     return out;
-  }, [sublist, projects.data, query, results.data, state.sort]);
+  }, [sublist, projects.data, hosts, peers.data, host.id, query, results.data, state.sort]);
 
   const selectable = entries.filter((e) => e.kind !== "section") as Exclude<
     ListEntry,
@@ -287,13 +319,17 @@ export function SearchPanel({
   >[];
   useEffect(
     () => setSelected(0),
-    [query, state.sort, state.projects, state.role, state.range, sublist],
+    [hostId, query, state.sort, state.projects, state.role, state.range, sublist],
   );
 
   const activate = (entry: (typeof selectable)[number] | undefined) => {
     if (!entry) return;
     if (entry.kind === "result") onOpen(entry.result);
-    else if (entry.name === "") set({ projects: [] });
+    else if (entry.kind === "host") {
+      // Project names belong to one host's index, so they do not carry over.
+      if (entry.id !== hostId) set({ hostId: entry.id, projects: [] });
+      setSublist(null);
+    } else if (entry.name === "") set({ projects: [] });
     else
       set({
         projects: state.projects.includes(entry.name)
@@ -470,6 +506,31 @@ export function SearchPanel({
       s.row,
       position === selected ? s.rowActive : position === hovered ? s.rowHover : null,
     ];
+    if (entry.kind === "host") {
+      const on = entry.id === hostId;
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: on }}
+          onPress={() => activate(entry)}
+          onHoverIn={() => setHovered(position)}
+          onHoverOut={() => setHovered((h) => (h === position ? null : h))}
+          style={rowStyle}
+        >
+          <View style={s.rowContent}>
+            <View style={[s.rowMain, { alignItems: "center" }]}>
+              <View style={[s.iconSlot, { height: LINE.singleLine }]}>
+                <Icon name="Server" size={14} color={theme.colors.foregroundMuted} />
+              </View>
+              <Text style={s.titleSingleLine} numberOfLines={1}>
+                {entry.label}
+              </Text>
+            </View>
+            {on ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
+          </View>
+        </Pressable>
+      );
+    }
     if (entry.kind === "project") {
       const all = entry.name === "";
       const on = all ? state.projects.length === 0 : state.projects.includes(entry.name);
@@ -507,8 +568,8 @@ export function SearchPanel({
     const project = r.projectKey
       ? {
           kind: "project" as const,
-          key: JSON.stringify([host.id, r.projectKey]),
-          hostId: host.id,
+          key: JSON.stringify([hostId, r.projectKey]),
+          hostId: hostId,
           id: r.projectKey,
         }
       : null;
@@ -590,16 +651,11 @@ export function SearchPanel({
             if (key === "Backspace" && sublist && state.query === "") setSublist(null);
           }}
         />
-        {/* Each host keeps its own index; name the one this dialog searches. */}
-        {statusLabel || multiHost ? (
-          <Text style={s.status} numberOfLines={1}>
-            {[statusLabel, multiHost ? host.label : null].filter(Boolean).join(" · ")}
-          </Text>
-        ) : null}
+        {statusLabel ? <Text style={s.status}>{statusLabel}</Text> : null}
       </View>
 
       <View style={s.tabBar}>
-        {sublist === "projects" ? (
+        {sublist ? (
           <View style={s.sublistBar}>
             <Pill
               styles={s}
@@ -609,7 +665,7 @@ export function SearchPanel({
               style={{ marginLeft: -(SPACING[3] + 1), paddingHorizontal: SPACING[1] }}
               trailing={<Icon name="ChevronLeft" size={16} color={theme.colors.foregroundMuted} />}
             />
-            <Text style={s.sublistTitle}>Projects</Text>
+            <Text style={s.sublistTitle}>{sublist === "hosts" ? "Hosts" : "Projects"}</Text>
           </View>
         ) : (
           <ScrollView
@@ -629,6 +685,18 @@ export function SearchPanel({
                 />
               ))}
               <View style={s.pillDivider} />
+              {hosts.length > 1 ? (
+                <Pill
+                  styles={s}
+                  label={hostLabel}
+                  accessibilityLabel={`Searching ${hostLabel}. Choose a host`}
+                  selected={hostId !== host.id}
+                  onPress={() => setSublist("hosts")}
+                  trailing={
+                    <Icon name="ChevronRight" size={12} color={theme.colors.foregroundMuted} />
+                  }
+                />
+              ) : null}
               <Pill
                 styles={s}
                 label={SORTS.find((x) => x.id === state.sort)!.label}
