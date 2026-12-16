@@ -14,7 +14,13 @@ import {
   type Sort,
   statusRpc,
 } from "../shared/contracts";
-import { HostDropdownMenu, HostDropdownTrigger, type HostOption } from "./host-dropdown";
+import {
+  HostDropdownMenu,
+  HostDropdownTrigger,
+  type HostOption,
+  InstallHint,
+  InstallHintTrigger,
+} from "./host-dropdown";
 import { mergeResults } from "./merge-results";
 import {
   CONTROL_SM,
@@ -242,6 +248,10 @@ export function SearchPanel({
       .filter((h) => searchable.includes(h.serverId))
       .map((h) => ({ id: h.serverId, label: h.label })),
   ];
+  // Offline hosts are left out: whether they have the plugin is unknown.
+  const missing = peers.isSuccess
+    ? hosts.filter((h) => h.status === "online" && !searchable.includes(h.serverId))
+    : [];
   /** The RPC of another host's plugin copy; undefined for the host this panel runs on. */
   const peerOf = (id: string): HostRpc | undefined =>
     id === host.id ? undefined : peers.data?.get(id);
@@ -249,6 +259,7 @@ export function SearchPanel({
   const [hovered, setHovered] = useState<number | null>(null);
   const [sublist, setSublist] = useState<"projects" | null>(null);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const [installHintOpen, setInstallHintOpen] = useState(false);
   const [hostHighlight, setHostHighlight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const input = useRef<NativeTextInput>(null);
@@ -675,6 +686,7 @@ export function SearchPanel({
           value={state.query}
           onChangeText={(q) => {
             setHostMenuOpen(false);
+            setInstallHintOpen(false);
             set({ query: q });
           }}
           placeholder="Search messages"
@@ -703,6 +715,18 @@ export function SearchPanel({
           }}
         />
         {statusLabel ? <Text style={s.status}>{statusLabel}</Text> : null}
+        {missing.length > 0 ? (
+          <InstallHintTrigger
+            theme={theme}
+            colors={c}
+            open={installHintOpen}
+            height={controlHeight}
+            onPress={() => {
+              setHostMenuOpen(false);
+              setInstallHintOpen((open) => !open);
+            }}
+          />
+        ) : null}
         {hosts.length > 1 ? (
           <HostDropdownTrigger
             theme={theme}
@@ -805,6 +829,16 @@ export function SearchPanel({
           onHighlight={setHostHighlight}
           onSelect={pickHost}
           onClose={() => setHostMenuOpen(false)}
+        />
+      ) : null}
+      {installHintOpen && missing.length > 0 ? (
+        <InstallHint
+          theme={theme}
+          colors={c}
+          fontSize={fs.base}
+          top={headerHeight - SPACING[1]}
+          hosts={missing.map((h) => h.label)}
+          onClose={() => setInstallHintOpen(false)}
         />
       ) : null}
     </View>
