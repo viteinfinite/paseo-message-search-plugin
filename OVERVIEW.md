@@ -15,7 +15,7 @@ Results are ranked by match relevance (BM25), boosted for your own messages, and
 - Pills under the field filter by author (All, You, Agent), cycle the sort (Best match, Newest, Oldest) and the date range, pick projects, and include or hide archived chats.
 - Arrow keys move the selection and Enter opens the chat. Clicking a row does the same.
 - "Rebuild message search index" in the Command Center wipes the index and reads everything again.
-- With several hosts in the app, the host pill picks which host to search. Each host keeps its own index, and only hosts with this plugin installed are listed.
+- With several hosts in the app, the dropdown at the right of the search field picks which host to search. "Any", the default, searches all of them and merges the results. Each host keeps its own index, and only hosts with this plugin installed are listed.
 
 ## Limits
 
