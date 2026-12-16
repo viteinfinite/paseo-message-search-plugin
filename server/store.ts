@@ -5,13 +5,13 @@ import { join } from "node:path";
 import {
   HIGHLIGHT_END,
   HIGHLIGHT_START,
+  type IndexStats,
   type SearchFilters,
   type SearchResult,
 } from "../shared/contracts";
+import { RECENCY_HALF_LIFE_DAYS, USER_MESSAGE_BOOST } from "../shared/ranking";
 
 const SCHEMA_VERSION = 2;
-const RECENCY_HALF_LIFE_DAYS = 14;
-const USER_MESSAGE_BOOST = 1.35;
 const PER_AGENT_LIMIT = 3;
 
 export interface AgentRow {
@@ -51,8 +51,14 @@ export function parseQuery(query: string): string[] {
   return terms;
 }
 
+// The trigram tokenizer needs 3+ characters for MATCH, so only these terms are ranked.
+const isRanked = (term: string) => [...term].length >= 3;
+const ftsPhrase = (term: string) => `"${term.replaceAll('"', '""')}"`;
+
 export class MessageStore {
   private db: DatabaseSync;
+  /** Reading every message's length is slow, so keep the total until messages change. */
+  private size: { messages: number; totalLength: number } | null = null;
 
   constructor(path = defaultPath()) {
     this.db = new DatabaseSync(path);
@@ -163,11 +169,13 @@ export class MessageStore {
   }
 
   clearAgentMessages(id: string): void {
+    this.size = null;
     this.db.prepare("DELETE FROM messages WHERE agent_id = ?").run(id);
   }
 
   /** Removes rows a conversation rewind retired. */
   retire(id: string, fromSeq: number, untilSeq: number): void {
+    this.size = null;
     this.db
       .prepare("DELETE FROM messages WHERE agent_id = ? AND seq_start >= ? AND seq_start < ?")
       .run(id, fromSeq, untilSeq);
@@ -175,6 +183,7 @@ export class MessageStore {
 
   writeMessages(agentId: string, rows: MessageRow[]): void {
     if (rows.length === 0) return;
+    this.size = null;
     const del = this.db.prepare("DELETE FROM messages WHERE agent_id = ? AND seq_start = ?");
     const ins = this.db.prepare(
       "INSERT INTO messages (agent_id, seq_start, role, ts, body) VALUES (?, ?, ?, ?, ?)",
@@ -199,6 +208,7 @@ export class MessageStore {
   /** Deletes the agents, and their messages, whose IDs are given. */
   deleteAgents(ids: string[]): void {
     if (ids.length === 0) return;
+    this.size = null;
     const msgs = this.db.prepare("DELETE FROM messages WHERE agent_id = ?");
     const agent = this.db.prepare("DELETE FROM agents WHERE id = ?");
     this.db.exec("BEGIN");
@@ -215,6 +225,7 @@ export class MessageStore {
   }
 
   wipe(): void {
+    this.size = null;
     this.db.exec("DELETE FROM messages; DELETE FROM agents;");
   }
 
@@ -242,6 +253,25 @@ export class MessageStore {
     ).map((r) => ({ name: r.name, messages: r.messages }));
   }
 
+  /** Index-wide numbers BM25 uses for `query`, before any filter, as bm25() itself counts. */
+  stats(query: string): IndexStats {
+    this.size ??= this.db
+      .prepare(
+        "SELECT COUNT(*) AS messages, COALESCE(SUM(MAX(LENGTH(body) - 2, 0)), 0) AS totalLength FROM messages",
+      )
+      .get() as { messages: number; totalLength: number };
+    const count = this.db.prepare(
+      "SELECT COUNT(*) AS n FROM messages_fts WHERE messages_fts MATCH ?",
+    );
+    return {
+      messages: this.size.messages,
+      totalLength: this.size.totalLength,
+      termMessages: parseQuery(query)
+        .filter(isRanked)
+        .map((term) => (count.get(ftsPhrase(term)) as { n: number }).n),
+    };
+  }
+
   search(
     query: string,
     limit: number,
@@ -251,15 +281,14 @@ export class MessageStore {
     const terms = parseQuery(query);
     if (terms.length === 0) return [];
 
-    // The trigram tokenizer needs 3+ characters for MATCH. Shorter terms use LIKE,
-    // which the same index also serves.
-    const ftsTerms = terms.filter((t) => [...t].length >= 3);
-    const likeTerms = terms.filter((t) => [...t].length < 3);
+    // Terms too short for MATCH use LIKE, which the same index also serves.
+    const ftsTerms = terms.filter(isRanked);
+    const likeTerms = terms.filter((t) => !isRanked(t));
     const where: string[] = [];
     const params: (string | number)[] = [];
     if (ftsTerms.length > 0) {
       where.push("messages_fts MATCH ?");
-      params.push(ftsTerms.map((t) => `"${t.replaceAll('"', '""')}"`).join(" AND "));
+      params.push(ftsTerms.map(ftsPhrase).join(" AND "));
     }
     for (const term of likeTerms) {
       where.push("messages_fts.body LIKE ? ESCAPE '\\'");
@@ -289,7 +318,7 @@ export class MessageStore {
     const rank = ftsTerms.length > 0 ? "bm25(messages_fts)" : "-1.0";
     const sql = `
       SELECT m.agent_id, m.role, m.ts,
-             m.body,
+             m.body, MAX(LENGTH(m.body) - 2, 0) AS length,
              a.title, a.project_name, a.project_key, a.provider, a.archived,
              ${rank}
                * (CASE m.role WHEN 'user' THEN ${USER_MESSAGE_BOOST} ELSE 1.0 END)
@@ -323,6 +352,10 @@ export class MessageStore {
         role: row.role === "user" ? "user" : "assistant",
         snippet: snip.replace(/\s+/g, " ").trim(),
         timestamp: row.ts as string,
+        match: {
+          length: row.length as number,
+          termCounts: countTerms(row.body as string, ftsTerms),
+        },
       });
       if (results.length >= limit) break;
     }
@@ -344,6 +377,17 @@ function fold(text: string): string {
     out += lower.length === 1 ? lower : c;
   }
   return out;
+}
+
+/** Counts each term's occurrences, overlapping ones included, as FTS5 does. */
+function countTerms(body: string, terms: string[]): number[] {
+  const folded = fold(body);
+  return terms.map((term) => {
+    const needle = fold(term);
+    let count = 0;
+    for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, at + 1)) count++;
+    return count;
+  });
 }
 
 /** Cuts a window around the first hit and marks every term inside it. */

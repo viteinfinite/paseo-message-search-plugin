@@ -293,7 +293,7 @@ export function SearchPanel({
 
   const answered = targets.flatMap((hostId, i) => {
     const data = searches[i]?.data;
-    return data ? [{ hostId, results: data.results }] : [];
+    return data ? [{ hostId, results: data.results, stats: data.stats }] : [];
   });
   const searching = targets.length === 0 || searches.some((q) => q.isFetching);
   const failed = targets.filter((_id, i) => searches[i]?.isError);

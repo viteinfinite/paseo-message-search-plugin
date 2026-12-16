@@ -28,7 +28,7 @@ export default function contribute(server: PluginServerContext) {
     indexer.attach(paseo);
     const id = await resolveServerId(paseo);
     const results = query.trim() ? store.search(query, limit ?? DEFAULT_LIMIT, filters, id) : [];
-    return { results, status: indexer.status() };
+    return { results, status: indexer.status(), stats: store.stats(query) };
   });
 
   server.handle(hostRpc, async (_input, { paseo }) => ({

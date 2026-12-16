@@ -19,6 +19,23 @@ export const SearchFiltersSchema = z.object({
 });
 export type SearchFilters = z.infer<typeof SearchFiltersSchema>;
 
+/** What BM25 needs to know about one message. Lengths are in trigrams, as FTS5 counts them. */
+export const MatchStatsSchema = z.object({
+  length: z.number(),
+  /** Occurrences of each ranked search term, in query order. */
+  termCounts: z.array(z.number()),
+});
+export type MatchStats = z.infer<typeof MatchStatsSchema>;
+
+/** What BM25 needs to know about a whole index, so a client can rank several together. */
+export const IndexStatsSchema = z.object({
+  messages: z.number(),
+  totalLength: z.number(),
+  /** Messages containing each ranked search term, in query order. */
+  termMessages: z.array(z.number()),
+});
+export type IndexStats = z.infer<typeof IndexStatsSchema>;
+
 export const SearchResultSchema = z.object({
   /** Host that owns the agent, for paseo://h/<serverId>/agent/<agentId> links. */
   serverId: z.string().nullable(),
@@ -31,6 +48,8 @@ export const SearchResultSchema = z.object({
   role: z.enum(["user", "assistant"]),
   snippet: z.string(),
   timestamp: z.string(),
+  /** Optional here and below: hosts on older versions do not send it. */
+  match: MatchStatsSchema.optional(),
 });
 export type SearchResult = z.infer<typeof SearchResultSchema>;
 
@@ -49,7 +68,11 @@ export const searchRpc = defineRpc({
     query: z.string(),
     limit: z.number().int().positive().max(200).optional(),
   }),
-  output: z.object({ results: z.array(SearchResultSchema), status: IndexStatusSchema }),
+  output: z.object({
+    results: z.array(SearchResultSchema),
+    status: IndexStatusSchema,
+    stats: IndexStatsSchema.optional(),
+  }),
 });
 
 /** Names the host a copy of the plugin runs on. */
